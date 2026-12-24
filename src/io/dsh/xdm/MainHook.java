@@ -266,6 +266,7 @@ public class MainHook implements IXposedHookLoadPackage {
 
     // ---------------- compose recompose trigger ----------------
     private static void initComposeState(ClassLoader cl) {
+        // Fast path: X 12.54.2 uses androidx.compose.runtime.i.A(Object)
         try {
             Class<?> k = Class.forName("androidx.compose.runtime.i", false, cl);
             Method a = k.getMethod("A", Object.class);
@@ -273,9 +274,48 @@ public class MainHook implements IXposedHookLoadPackage {
             STATE_GET = st.getClass().getMethod("getValue");
             STATE_SET = st.getClass().getMethod("setValue", Object.class);
             STATE = st;
+            log("compose state ready (fast): " + st.getClass().getName());
+            return;
         } catch (Throwable t) {
-            log("compose state init failed: " + t);
+            // fall through to discovery
         }
+        // Fallback: scan androidx.compose.runtime obfuscated classes for a static
+        // one-arg mutableStateOf-like factory returning a getValue/setValue object.
+        String[] names = {"i", "j", "k", "l", "h", "g", "f", "e", "d", "c", "b", "a",
+                "m", "n", "o", "p", "q", "r", "s", "t", "u", "v", "w", "x", "y", "z",
+                "a0", "b0", "c0", "d0", "e0", "f0", "g0", "h0", "i0", "j0", "k0", "l0",
+                "m0", "n0", "o0", "p0", "q0", "r0", "s0", "t0", "u0", "v0", "w0", "x0", "y0", "z0"};
+        for (String n : names) {
+            try {
+                Class<?> k = Class.forName("androidx.compose.runtime." + n, false, cl);
+                for (Method m : k.getDeclaredMethods()) {
+                    if (!java.lang.reflect.Modifier.isStatic(m.getModifiers())) continue;
+                    Class<?>[] pt = m.getParameterTypes();
+                    if (pt.length != 1 || pt[0] != Object.class) continue;
+                    if (m.getReturnType().isPrimitive() || m.getReturnType() == void.class) continue;
+                    if (m.getReturnType() == Object.class) continue;
+                    Object st = null;
+                    try {
+                        m.setAccessible(true);
+                        st = m.invoke(null, Long.valueOf(0L));
+                    } catch (Throwable ignored) {
+                    }
+                    if (st == null) continue;
+                    try {
+                        Method gv = st.getClass().getMethod("getValue");
+                        Method sv = st.getClass().getMethod("setValue", Object.class);
+                        STATE = st;
+                        STATE_GET = gv;
+                        STATE_SET = sv;
+                        log("compose state ready (discovered): " + k.getName() + "." + m.getName() + " -> " + st.getClass().getName());
+                        return;
+                    } catch (Throwable ignored) {
+                    }
+                }
+            } catch (Throwable ignored) {
+            }
+        }
+        log("compose state init failed: no mutableStateOf-like factory found");
     }
 
     private static boolean touchState() {

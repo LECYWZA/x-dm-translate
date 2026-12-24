@@ -6,7 +6,7 @@ English | [中文](README.md)
 
 An LSPosed module for the official **X (Twitter) Android app (com.twitter.android)** that adds translation to Direct Messages: incoming DMs in any language are automatically translated into *my language* while keeping the original; when sending a DM you tap a floating "译" (translate) button next to the composer, preview the translation, and send the translation (or a bilingual original + translation text) to the other person — the draft in the input box stays untouched.
 
-> Built for **X 12.54.2 (versionCode 312542001)**. Requires LSPosed/Zygisk (KernelSU or Magisk). X updates may require updating the obfuscated class/method names this module hooks (see "Known limitations").
+> Verified with **X 12.54.2 (phone) and 12.52.0 (Samsung tablet)**. The module **does not hard-code a version**: it hooks by obfuscated class/method name when present, with automatic Compose state-factory discovery, so one APK works on both versions (see "Version adaptation"). Requires LSPosed/Zygisk (KernelSU or Magisk). Major X updates that rename obfuscated classes may need a small adaptation (see "Known limitations").
 
 ![Translation dialog](docs/screenshots/01-translate-dialog.jpg)
 
@@ -98,8 +98,10 @@ X is an R8-obfuscated Compose app with no public plugin API, so the module works
    - Translations are cached in an in-memory LRU and X's private SharedPreferences (`xdm_xlat_cache`), surviving restarts to avoid duplicate requests.
 4. **Configuration**
    - The module app (`io.dsh.xdm`) exposes `ConfigProvider` (`content://io.dsh.xdm.config/config`), read from the X process; the settings UI only writes the module's own SharedPreferences.
-5. **Version adaptation**
-   - Class/method names of 12.54.2 are hardcoded (e.g. `f1.y`, `b2.j()`, `getTextContent`, `r`, `MessageContents`). After an X update these may need to be re-derived from a decompile.
+5. **Version adaptation (multi-version)**
+   - The module does not check or pin an X version: every hook uses `findClassIfExists` and skips/logs if missing.
+   - Verified on X 12.54.2 (phone) and 12.52.0 (Samsung tablet): the hooked names (`com.x.dm.api.model.*`, `getTextContent/r`, `MessageContents`, `b2/c1`, `f1.y`) match across both. The only difference was the obfuscated Compose `mutableStateOf` factory (`androidx.compose.runtime.i.A` on 12.54.2 vs `i.x` on 12.52.0); the module now auto-discovers it by scanning `androidx.compose.runtime.*` for a static one-arg factory returning a `getValue/setValue` object, so recomposition works on both.
+   - Major X updates that rename these obfuscated names may still need a small adaptation from a fresh decompile.
 
 ### Privacy
 
@@ -109,7 +111,7 @@ X is an R8-obfuscated Compose app with no public plugin API, so the module works
 
 ## Known limitations
 
-- Only tested on **X 12.54.2**; a newer X may require updating the module.
+- **No hard-coded X version, but obfuscated names are relied on**: verified on X 12.54.2 (phone) and 12.52.0 (Samsung tablet); major X updates changing the obfuscated class/method names may require updating the module.
 - Text messages only (images, voice notes, attachments captions, system notices are not translated).
 - Relies on a third-party public translation endpoint (needs network; endpoint may rate-limit or change). On failure the original text is kept.
 - Long messages are still collapsed by X itself in the bubble; tap "Show more" to see the full original and translation.

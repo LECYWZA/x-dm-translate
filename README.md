@@ -6,7 +6,7 @@
 
 一个针对 **X（Twitter）Android 官方客户端（com.twitter.android）** 的 LSPosed 模块：给私信（DM）加上自动翻译——收到任何语言的私信都自动译成「我的语言」并保留原文；发私信时在输入框旁点「译」按钮，预览译文后一键把译文发给对方，而输入框里的原文保持不动。
 
-> 适用版本：**X 12.54.2（versionCode 312542001）**，免 root 之外需要 LSPosed / Zygisk（KernelSU 或 Magisk）。X 版本更新后混淆类名可能变化，模块可能需要跟着适配（见「已知限制」）。
+> 已验证版本：**X 12.54.2（手机）与 12.52.0（三星平板）**。模块**不写死版本号**——按混淆类名存在与否挂 hook，并带 Compose 状态工厂自动探测；同一套 APK 可同时用于这两个版本（见「工作原理 / 版本适配」）。需要 LSPosed / Zygisk（KernelSU 或 Magisk）。X 大版本更新后混淆类名若变化，可能需小幅适配（见「已知限制」）。
 
 ![翻译弹窗](docs/screenshots/01-translate-dialog.jpg)
 
@@ -98,8 +98,10 @@ X 客户端是经过 R8 混淆的 Compose 应用，没有公开的插件接口�
    - 译文缓存在内存 LRU + X 应用私有 SharedPreferences（`xdm_xlat_cache`）中，重启后仍命中，避免重复请求。
 4. **配置**
    - 模块 App（`io.dsh.xdm`）提供 `ConfigProvider`（`content://io.dsh.xdm.config/config`），X 进程内读取配置；设置页只写本模块自己的 SharedPreferences。
-5. **版本适配**
-   - 模块内硬编码了 12.54.2 的混淆类名/方法名（如 `f1.y`、`b2.j()`、`getTextContent`、`r`、`MessageContents`）。X 升级后若这些名字变化，需要按新版本重新反编译适配。
+5. **版本适配（多版本通用）**
+   - 模块不校验 X 版本号，也不写死单一版本：所有 hook 都用 `findClassIfExists`，找不到就跳过并记录日志。
+   - 已实测 X 12.54.2（手机）与 12.52.0（三星平板）通用：两者 `com.x.dm.api.model.*`、`getTextContent/r`、`MessageContents`、`b2/c1`、`f1.y` 等名称一致；唯一差异是 Compose `mutableStateOf` 混淆名（12.54.2 为 `androidx.compose.runtime.i.A`，12.52.0 为 `i.x`），模块加入了自动探测（扫描 `androidx.compose.runtime.*` 里静态单参数、返回带 `getValue/setValue` 对象的工厂方法），所以两个版本都能触发重组。
+   - X 大版本更新若改动上述混淆名，仍可能需要按新包反编译微调。
 
 ### 隐私说明
 
@@ -109,7 +111,7 @@ X 客户端是经过 R8 混淆的 Compose 应用，没有公开的插件接口�
 
 ## 已知限制
 
-- **仅适配 X 12.54.2**；X 更新后可能需要更新模块。
+- **未写死 X 版本，但依赖混淆名**：已实测 X 12.54.2（手机）与 12.52.0（三星平板）通用；X 大版本升级若改动 obfuscated 类/方法名，可能需要更新模块。
 - 仅翻译**文字消息**：图片、语音、附件说明、系统提示等不在范围内。
 - 翻译依赖第三方公共翻译接口，需要联网且该接口可能限流/变更；失败时保留原文。
 - 长文本在折叠气泡里仍会受 X 自身的折叠限制，点「显示更多」展开后可以看到完整原文与译文。
