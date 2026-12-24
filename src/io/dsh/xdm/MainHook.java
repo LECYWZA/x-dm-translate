@@ -16,8 +16,10 @@ import android.text.InputType;
 import android.text.TextUtils;
 import android.util.TypedValue;
 import android.view.Gravity;
+import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.ViewParent;
 import android.widget.Button;
 import android.widget.CheckBox;
 import android.widget.EditText;
@@ -575,6 +577,22 @@ public class MainHook implements IXposedHookLoadPackage {
         if (FLOAT_BALL != null && FLOAT_BALL.getVisibility() != View.VISIBLE) {
             FLOAT_BALL.setVisibility(View.VISIBLE);
         }
+        try {
+            TextView b = FLOAT_BALL;
+            if (b != null && b.getLayoutParams() instanceof FrameLayout.LayoutParams) {
+                FrameLayout.LayoutParams flp = (FrameLayout.LayoutParams) b.getLayoutParams();
+                int[] wh = parentSize(b);
+                if (wh[0] > 0 && wh[1] > 0) {
+                    int[] c = clampPos(flp.leftMargin, flp.topMargin, dp(42), wh[0], wh[1]);
+                    if (c[0] != flp.leftMargin || c[1] != flp.topMargin) {
+                        flp.leftMargin = c[0];
+                        flp.topMargin = c[1];
+                        b.setLayoutParams(flp);
+                    }
+                }
+            }
+        } catch (Throwable ignored) {
+        }
     }
 
     private static void refreshFromComposer() {
@@ -639,6 +657,60 @@ public class MainHook implements IXposedHookLoadPackage {
         return null;
     }
 
+    private static int[] parentSize(View v) {
+        int w = 0, h = 0;
+        try {
+            ViewParent p = v.getParent();
+            if (p instanceof View) {
+                w = ((View) p).getWidth();
+                h = ((View) p).getHeight();
+            }
+        } catch (Throwable ignored) {
+        }
+        if (w <= 0 || h <= 0) {
+            try {
+                Context c = app();
+                if (c != null) {
+                    w = c.getResources().getDisplayMetrics().widthPixels;
+                    h = c.getResources().getDisplayMetrics().heightPixels;
+                }
+            } catch (Throwable ignored) {
+            }
+        }
+        return new int[]{w, h};
+    }
+
+    private static int[] clampPos(int left, int top, int size, int w, int h) {
+        int maxL = Math.max(0, w - size);
+        int maxT = Math.max(0, h - size);
+        return new int[]{Math.max(0, Math.min(left, maxL)), Math.max(0, Math.min(top, maxT))};
+    }
+
+    private static int[] loadBallPos() {
+        try {
+            Context c = app();
+            if (c != null) {
+                android.content.SharedPreferences sp = c.getSharedPreferences("xdm_runtime", Context.MODE_PRIVATE);
+                int x = sp.getInt("ball_x", -1);
+                int y = sp.getInt("ball_y", -1);
+                if (x >= 0 && y >= 0) return new int[]{x, y};
+            }
+        } catch (Throwable ignored) {
+        }
+        return new int[]{-1, -1};
+    }
+
+    private static void saveBallPos(int x, int y) {
+        try {
+            Context c = app();
+            if (c != null) {
+                c.getSharedPreferences("xdm_runtime", Context.MODE_PRIVATE).edit()
+                        .putInt("ball_x", x).putInt("ball_y", y).apply();
+            }
+        } catch (Throwable ignored) {
+        }
+    }
+
     private static void attachBall(final Activity act) {
         try {
             if (FLOAT_BALL != null) {
@@ -662,14 +734,78 @@ public class MainHook implements IXposedHookLoadPackage {
                     openTranslateDialog(act);
                 }
             });
-            int size = dp(42);
-            FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(size, size);
-            lp.gravity = Gravity.END | Gravity.CENTER_VERTICAL;
-            lp.rightMargin = dp(6);
+            final int size = dp(42);
+            int[] screen = parentSize(ball);
+            int[] saved = loadBallPos();
+            int left;
+            int top;
+            if (saved[0] >= 0 && saved[1] >= 0) {
+                left = saved[0];
+                top = saved[1];
+            } else {
+                left = screen[0] - size - dp(6);
+                top = (screen[1] - size) / 2;
+            }
+            final int[] pos = clampPos(left, top, size, screen[0], screen[1]);
+            final FrameLayout.LayoutParams lp = new FrameLayout.LayoutParams(size, size);
+            lp.gravity = Gravity.TOP | Gravity.START;
+            lp.leftMargin = pos[0];
+            lp.topMargin = pos[1];
+            final int[] startLp = new int[2];
+            final int[] startRaw = new int[2];
+            final boolean[] moved = new boolean[1];
+            final int touchSlop = dp(6);
+            ball.setOnTouchListener(new View.OnTouchListener() {
+                @Override
+                public boolean onTouch(View v, MotionEvent ev) {
+                    try {
+                        FrameLayout.LayoutParams flp = (FrameLayout.LayoutParams) v.getLayoutParams();
+                        switch (ev.getActionMasked()) {
+                            case MotionEvent.ACTION_DOWN:
+                                startLp[0] = flp.leftMargin;
+                                startLp[1] = flp.topMargin;
+                                startRaw[0] = (int) ev.getRawX();
+                                startRaw[1] = (int) ev.getRawY();
+                                moved[0] = false;
+                                v.setPressed(true);
+                                v.setAlpha(1f);
+                                return true;
+                            case MotionEvent.ACTION_MOVE:
+                                int dx = (int) ev.getRawX() - startRaw[0];
+                                int dy = (int) ev.getRawY() - startRaw[1];
+                                if (!moved[0] && (Math.abs(dx) > touchSlop || Math.abs(dy) > touchSlop)) moved[0] = true;
+                                if (moved[0]) {
+                                    int[] wh = parentSize(v);
+                                    int[] c = clampPos(startLp[0] + dx, startLp[1] + dy, dp(42), wh[0], wh[1]);
+                                    flp.leftMargin = c[0];
+                                    flp.topMargin = c[1];
+                                    v.setLayoutParams(flp);
+                                }
+                                return true;
+                            case MotionEvent.ACTION_UP:
+                                v.setPressed(false);
+                                v.setAlpha(0.92f);
+                                if (moved[0]) {
+                                    saveBallPos(flp.leftMargin, flp.topMargin);
+                                    log("ball moved to " + flp.leftMargin + "," + flp.topMargin);
+                                } else {
+                                    v.performClick();
+                                }
+                                return true;
+                            case MotionEvent.ACTION_CANCEL:
+                                v.setPressed(false);
+                                v.setAlpha(0.92f);
+                                return true;
+                        }
+                    } catch (Throwable ignored) {
+                    }
+                    return false;
+                }
+            });
             act.addContentView(ball, lp);
             FLOAT_BALL = ball;
             BALL_ACTIVITY = act;
-            log("ball attached to " + act.getClass().getSimpleName());
+            log("ball attached to " + act.getClass().getSimpleName() + " at " + lp.leftMargin + "," + lp.topMargin);
         } catch (Throwable t) {
             log("attachBall failed: " + t);
         }
