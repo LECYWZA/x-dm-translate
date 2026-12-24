@@ -22,7 +22,7 @@ An LSPosed module for the official **X (Twitter) Android app (com.twitter.androi
 - **Peer language auto-detection**: infers the target language from the language of the other side's recent messages; falls back to the default language in settings; manual choices are remembered per conversation.
 - **Back-translation for your own view**: a pure-translation message you sent is shown with a Chinese back-translation in your own chat (for confirmation). The recipient only sees the translation (or the bilingual text) — never the `[译]` marker.
 - **Localized marker**: if "my language" is not Chinese, the label becomes the corresponding language (`[Translated]`, `[訳]`, `[Übersetzt]` …).
-- **Minimal permissions**: no extra sensitive permissions; configuration is read through the module's own ContentProvider.
+- **Permissions**: the module only requests `INTERNET` (for the settings test / translation requests); no other sensitive permissions. Configuration is read through the module's own ContentProvider.
 
 | Chat auto-translation | Expanded full text with translation |
 | --- | --- |

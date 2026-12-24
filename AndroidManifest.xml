@@ -2,8 +2,9 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="io.dsh.xdm"
     android:versionCode="1"
-    android:versionName="1.2.1">
+    android:versionName="1.2.2">
     <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="28" />
+    <uses-permission android:name="android.permission.INTERNET" />
     <application android:label="X DM 翻译" android:hasCode="true" android:usesCleartextTraffic="true">
         <meta-data android:name="xposedmodule" android:value="true" />
         <meta-data android:name="xposeddescription" android:value="X 私信自动翻译：收到的外文私信附中文译文；发出的中文私信附译文再加密发送" />
