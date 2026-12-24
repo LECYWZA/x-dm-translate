@@ -14,7 +14,8 @@ An LSPosed module for the official **X (Twitter) Android app (com.twitter.androi
 
 - **Automatic translation of incoming DMs**: Korean, English, Japanese, Russian and any other language gets a translation appended under the original (`[译] …`), original preserved. Tapping X's "Show more" to expand a long message also shows the translation.
 - **Only "my language" needs to be configured**: no per-language settings; every foreign DM is translated into your language.
-- **Floating "译" button, usable anywhere in X**: the button is always shown on X (drag it anywhere; the position is remembered). Tapping it opens a translation dialog where you can type or paste any text, pick a target language (133 languages, searchable), preview the translation and **copy it**. Inside a DM chat there is also a "Send to DM" button that sends the translation/bilingual text through X's own DM sender without modifying the input box.
+- **Floating "译" button, usable anywhere in X**: the button is always shown on X (drag it anywhere; the position is remembered). Tapping it opens a translation dialog where you can type or paste any text and pick a target language (133 languages, searchable). **The translation API is only called when you tap the "翻译" (Translate) button — typing or changing the text never triggers a request.** You can then copy the translation; inside a DM chat there is also a "Send to DM" button that sends the translation/bilingual text through X's own DM sender without modifying the input box.
+- **Multiple translation providers**: settings let you choose Auto (Google free endpoint → MyMemory free endpoint → configured API, tried in order), Google free web endpoint, MyMemory free endpoint, or an **OpenAI-compatible LLM API** (Base URL, API Key, model — any OpenAI chat/completions-compatible service). Works without an API key; configuring an LLM API avoids free-endpoint rate limits (429).
 - **133 languages, searchable picker**: search by Chinese name, English name or language code (`ja`, `日语`, `Japanese` …); covers all Google Translate target languages.
 - **Peer language auto-detection**: infers the target language from the language of the other side's recent messages; falls back to the default language in settings; manual choices are remembered per conversation.
 - **Back-translation for your own view**: a pure-translation message you sent is shown with a Chinese back-translation in your own chat (for confirmation). The recipient only sees the translation (or the bilingual text) — never the `[译]` marker.
@@ -62,8 +63,9 @@ An LSPosed module for the official **X (Twitter) Android app (com.twitter.androi
 
 1. Tap the floating "译" button on any X screen.
 2. Type or paste your text (a "从剪贴板粘贴" / paste-from-clipboard button is provided).
-3. Pick the target language (or toggle bilingual), view the preview and tap "复制译文" (copy translation).
+3. Pick the target language (or toggle bilingual) and tap "翻译" (Translate) to get the preview; tap "复制译文" to copy.
 4. Paste it into the composer and send. In this case "发送到私信" is disabled, which is expected.
+5. Nothing is requested while typing or changing the language; only the "翻译" button calls the API. Changing text/language marks the preview stale until you tap "翻译" again.
 
 ## Settings
 
@@ -77,6 +79,10 @@ Open "X DM 翻译" from the launcher:
 | Floating "译" button | Show the translate button when the composer has text | on |
 | Bilingual by default | Default-checked in the send dialog | off |
 | Default peer language | Fallback target when peer language can't be detected (`en`, `ja`, …) | `en` |
+| Translation provider | Auto (Google→MyMemory→configured API) / Google free / MyMemory free / OpenAI-compatible API | Auto |
+| OpenAI Base URL | e.g. `https://api.openai.com/v1`, `https://api.deepseek.com/v1` | `https://api.openai.com/v1` |
+| OpenAI API Key | key for the LLM API (stored only in this module's local settings) | empty |
+| OpenAI model | e.g. `gpt-4o-mini`, `deepseek-chat` | `gpt-4o-mini` |
 
 Changes take effect after force-stopping and reopening X.
 
@@ -93,9 +99,9 @@ X is an R8-obfuscated Compose app with no public plugin API, so the module works
    - A floating "译" button is added with `Activity.addContentView` (no overlay permission needed); tapping it opens a module-drawn AlertDialog.
    - Sending calls X's own sender method `f1.y(text, attachments, y5, c3, i8)` — the same entry X's send button uses — with the translated (or bilingual) text plus an invisible zero-width-space marker so the translation hooks skip it. The composer draft is untouched.
    - Pure foreign-language messages you sent contain no Chinese, so the incoming display hook appends a Chinese back-translation in your own chat.
-3. **Translation & cache**
-   - Uses the public Google Translate web endpoint `https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl=<target>&dt=t&q=<text>` (fallback `clients5.google.com`), no API key; parses the response and detected source language with `org.json`.
-   - Translations are cached in an in-memory LRU and X's private SharedPreferences (`xdm_xlat_cache`), surviving restarts to avoid duplicate requests.
+3. **Translation & cache (multiple providers)**
+   - In Auto mode the module tries in order: Google free web endpoint (`translate.googleapis.com/translate_a/single?client=gtx…`, fallback `clients5.google.com`; no key, may return HTTP 429 when rate-limited) → MyMemory free endpoint (`api.mymemory.translated.net/get?langpair=Autodetect|<target>`, no key) → the configured OpenAI-compatible LLM API (`POST <Base URL>/chat/completions`; the system prompt asks for a `{"source","translation"}` JSON and supports any OpenAI-compatible service). You can also restrict settings to a single provider.
+   - Translations are cached in an in-memory LRU and X's private SharedPreferences (`xdm_xlat_cache`), surviving restarts to avoid duplicate requests; failures are not cached. The dialog only calls the API when you tap "翻译" (typing/language changes do not auto-trigger).
 4. **Configuration**
    - The module app (`io.dsh.xdm`) exposes `ConfigProvider` (`content://io.dsh.xdm.config/config`), read from the X process; the settings UI only writes the module's own SharedPreferences.
 5. **Version adaptation (multi-version)**
@@ -113,7 +119,8 @@ X is an R8-obfuscated Compose app with no public plugin API, so the module works
 
 - **No hard-coded X version, but obfuscated names are relied on**: verified on X 12.54.2 (phone) and 12.52.0 (Samsung tablet); major X updates changing the obfuscated class/method names may require updating the module.
 - Text messages only (images, voice notes, attachments captions, system notices are not translated).
-- Relies on a third-party public translation endpoint (needs network; endpoint may rate-limit or change). On failure the original text is kept.
+- Relies on third-party endpoints (Google free / MyMemory / your configured LLM API) and needs network access; free endpoints may rate-limit (429) or change, and on failure the original is kept — switch the translation provider in settings or configure an OpenAI-compatible API with your own key for stability.
+- If you use an OpenAI-compatible API, you provide the key and pay any usage; the key is stored only in the module's local settings.
 - Long messages are still collapsed by X itself in the bubble; tap "Show more" to see the full original and translation.
 - Peer-language detection relies on the language of recent incoming foreign messages; fallback is the configured default, and you can always choose manually (remembered per conversation).
 - Already-translated messages stored in X's database keep the marker language of when they were generated (early builds wrote `[译]`); new messages follow "my language".

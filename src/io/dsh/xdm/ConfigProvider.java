@@ -14,7 +14,8 @@ public class ConfigProvider extends ContentProvider {
     public static final String PREFS = "xdm";
     public static final Uri CONTENT_URI = Uri.parse("content://" + AUTHORITY + "/config");
 
-    static final String[] COLS = {"enabled", "incoming", "outgoing", "my_lang", "peer_lang", "bilingual"};
+    static final String[] COLS = {"enabled", "incoming", "outgoing", "my_lang", "peer_lang", "bilingual",
+            "provider", "openai_base", "openai_key", "openai_model"};
 
     @Override
     public boolean onCreate() {
@@ -33,7 +34,11 @@ public class ConfigProvider extends ContentProvider {
                 sp.getBoolean("outgoing", true) ? 1 : 0,
                 myLang,
                 sp.getString("peer_lang", "en"),
-                sp.getBoolean("bilingual", false) ? 1 : 0
+                sp.getBoolean("bilingual", false) ? 1 : 0,
+                sp.getString("provider", "auto"),
+                sp.getString("openai_base", "https://api.openai.com/v1"),
+                sp.getString("openai_key", ""),
+                sp.getString("openai_model", "gpt-4o-mini")
         });
         return c;
     }

@@ -25,6 +25,20 @@ import java.util.concurrent.Executors;
 final class Translation {
     static final String MARK = "\n\n[译] ";
 
+    // ---- provider config (set by MainHook from module config) ----
+    static volatile String PROVIDER = "auto"; // auto | google | mymemory | openai
+    static volatile String OPENAI_BASE = "https://api.openai.com/v1";
+    static volatile String OPENAI_KEY = "";
+    static volatile String OPENAI_MODEL = "gpt-4o-mini";
+    static volatile String LAST_ERROR = "";
+
+    static void configure(String provider, String base, String key, String model) {
+        if (provider != null) PROVIDER = provider;
+        if (base != null && !base.isEmpty()) OPENAI_BASE = base;
+        if (key != null) OPENAI_KEY = key;
+        if (model != null && !model.isEmpty()) OPENAI_MODEL = model;
+    }
+
     /** Localized marker label for the target language of the translation shown to this user. */
     static String label(String lang) {
         String b = baseLang(lang);
@@ -235,7 +249,7 @@ final class Translation {
         }
     }
 
-    private static Result translate(String text, String tl, int timeoutMs) throws Exception {
+    private static Result googleTranslate(String text, String tl, int timeoutMs) throws Exception {
         String q = encode(text);
         String t = encode(tl);
         String body = httpGet("https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl=" + t + "&dt=t&q=" + q, timeoutMs);
@@ -249,14 +263,218 @@ final class Translation {
         StringBuilder sb = new StringBuilder();
         for (int i = 0; i < segs.length(); i++) {
             JSONArray seg = segs.optJSONArray(i);
-            if (seg != null) {
-                sb.append(seg.optString(0, ""));
-            }
+            if (seg != null) sb.append(seg.optString(0, ""));
         }
         String out = sb.toString();
         if (out.isEmpty()) return null;
         String src = arr.optString(2, "");
         return new Result(out, src);
+    }
+
+    private static Result myMemoryTranslate(String text, String tl, int timeoutMs) throws Exception {
+        String url = "https://api.mymemory.translated.net/get?q=" + encode(text) + "&langpair=" + encode("Autodetect|" + tl);
+        String body = httpGet(url, timeoutMs);
+        if (body == null) return null;
+        org.json.JSONObject o = new org.json.JSONObject(body);
+        int st = o.optInt("responseStatus", 0);
+        org.json.JSONObject rd = o.optJSONObject("responseData");
+        if (rd == null) return null;
+        String out = rd.optString("translatedText", "");
+        if (out.isEmpty()) return null;
+        if (st != 200) return null;
+        String src = rd.optString("detectedLanguage", "");
+        return new Result(out, src);
+    }
+
+    private static String httpPostJson(String url, String json, String bearer, int timeoutMs) throws Exception {
+        HttpURLConnection c = (HttpURLConnection) new URL(url).openConnection();
+        c.setRequestMethod("POST");
+        c.setConnectTimeout(Math.min(3000, timeoutMs));
+        c.setReadTimeout(timeoutMs);
+        c.setDoOutput(true);
+        c.setRequestProperty("Content-Type", "application/json; charset=utf-8");
+        c.setRequestProperty("Accept", "application/json");
+        c.setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android)");
+        if (bearer != null && !bearer.isEmpty()) c.setRequestProperty("Authorization", "Bearer " + bearer);
+        try {
+            byte[] data = json.getBytes(StandardCharsets.UTF_8);
+            c.setFixedLengthStreamingMode(data.length);
+            java.io.OutputStream os = c.getOutputStream();
+            os.write(data);
+            os.flush();
+            os.close();
+            int code = c.getResponseCode();
+            java.io.InputStream in = code >= 400 ? c.getErrorStream() : c.getInputStream();
+            if (in == null) return null;
+            ByteArrayOutputStream bos = new ByteArrayOutputStream();
+            byte[] buf = new byte[4096];
+            int n;
+            while ((n = in.read(buf)) > 0) bos.write(buf, 0, n);
+            in.close();
+            String resp = new String(bos.toByteArray(), StandardCharsets.UTF_8);
+            if (code != 200) {
+                LAST_ERROR = "openai http " + code + " " + (resp.length() > 160 ? resp.substring(0, 160) : resp);
+                return null;
+            }
+            return resp;
+        } finally {
+            c.disconnect();
+        }
+    }
+
+    private static Result openAiTranslate(String text, String tl, int timeoutMs) throws Exception {
+        String key = OPENAI_KEY;
+        if (key == null || key.isEmpty()) return null;
+        String base = OPENAI_BASE == null ? "https://api.openai.com/v1" : OPENAI_BASE.trim();
+        while (base.endsWith("/")) base = base.substring(0, base.length() - 1);
+        String url = base.endsWith("/chat/completions") ? base : base + "/chat/completions";
+        String sys = "You are a precise translation engine. Translate the user's text into the language with ISO code '" + tl
+                + "'. Preserve line breaks, emoji, mentions, hashtags and URLs. Do not add any explanation. "
+                + "Return ONLY a JSON object with two string fields: {\"source\":\"<ISO 639-1 code of the input language>\",\"translation\":\"<translated text>\"}";
+        org.json.JSONObject req = new org.json.JSONObject();
+        req.put("model", OPENAI_MODEL == null || OPENAI_MODEL.isEmpty() ? "gpt-4o-mini" : OPENAI_MODEL);
+        org.json.JSONArray msgs = new org.json.JSONArray();
+        msgs.put(new org.json.JSONObject().put("role", "system").put("content", sys));
+        msgs.put(new org.json.JSONObject().put("role", "user").put("content", text));
+        req.put("messages", msgs);
+        req.put("temperature", 0.1);
+        String body = httpPostJson(url, req.toString(), key, timeoutMs);
+        if (body == null) return null;
+        org.json.JSONObject resp = new org.json.JSONObject(body);
+        org.json.JSONArray choices = resp.optJSONArray("choices");
+        if (choices == null || choices.length() == 0) return null;
+        org.json.JSONObject msg = choices.getJSONObject(0).optJSONObject("message");
+        if (msg == null) return null;
+        String content = msg.optString("content", "").trim();
+        if (content.isEmpty()) return null;
+        // strip markdown fences and extract the JSON object
+        String jsonPart = content;
+        int a = content.indexOf('{');
+        int b = content.lastIndexOf('}');
+        if (a >= 0 && b > a) jsonPart = content.substring(a, b + 1);
+        String src = "";
+        String out = content;
+        try {
+            org.json.JSONObject j = new org.json.JSONObject(jsonPart);
+            if (j.has("translation")) {
+                out = j.optString("translation", "");
+                src = j.optString("source", "");
+            }
+        } catch (Throwable ignored) {
+        }
+        if (out.isEmpty()) return null;
+        return new Result(out, src);
+    }
+
+    private static String[] chunk(String text, int max) {
+        if (text.length() <= max) return new String[]{text};
+        java.util.ArrayList<String> parts = new java.util.ArrayList<String>();
+        int i = 0;
+        while (i < text.length()) {
+            int end = Math.min(text.length(), i + max);
+            if (end < text.length()) {
+                int cut = text.lastIndexOf('\n', end);
+                if (cut <= i) cut = text.lastIndexOf(' ', end);
+                if (cut <= i) cut = end;
+                end = cut + 1;
+            }
+            parts.add(text.substring(i, Math.min(end, text.length())));
+            i = end;
+        }
+        return parts.toArray(new String[0]);
+    }
+
+    private static Result translateChunked(Result f1) throws Exception {
+        return f1;
+    }
+
+    private interface Single {
+        Result apply(String text) throws Exception;
+    }
+
+    private static Result translateWith(String which, String text, String tl, int timeoutMs) throws Exception {
+        final String fTl = tl;
+        final int fTimeout = timeoutMs;
+        final String fText = text;
+        if ("openai".equals(which)) {
+            return openAiTranslate(fText, fTl, fTimeout);
+        }
+        if ("mymemory".equals(which)) {
+            return chunked(fText, 450, new Single() {
+                @Override
+                public Result apply(String t) throws Exception {
+                    return myMemoryTranslate(t, fTl, fTimeout);
+                }
+            });
+        }
+        // google
+        return chunked(fText, 1400, new Single() {
+            @Override
+            public Result apply(String t) throws Exception {
+                return googleTranslate(t, fTl, fTimeout);
+            }
+        });
+    }
+
+    private static Result chunked(String text, int max, Single fn) throws Exception {
+        String[] parts = chunk(text, max);
+        if (parts.length == 1) return fn.apply(parts[0]);
+        StringBuilder sb = new StringBuilder();
+        String src = "";
+        for (String p : parts) {
+            Result r = fn.apply(p);
+            if (r == null) return null;
+            if (src.isEmpty()) src = r.src;
+            sb.append(r.text);
+        }
+        return new Result(sb.toString(), src);
+    }
+
+    private static Result translate(String text, String tl, int timeoutMs) throws Exception {
+        String prov = PROVIDER == null ? "auto" : PROVIDER.trim().toLowerCase();
+        LAST_ERROR = "";
+        if ("openai".equals(prov)) {
+            Result r = translateWith("openai", text, tl, timeoutMs);
+            if (r == null) { if (LAST_ERROR.isEmpty()) LAST_ERROR = "openai failed (check base url / api key / model)"; throw new Exception(LAST_ERROR); }
+            return r;
+        }
+        if ("mymemory".equals(prov)) {
+            Result r = translateWith("mymemory", text, tl, timeoutMs);
+            if (r == null) { LAST_ERROR = "mymemory failed"; throw new Exception(LAST_ERROR); }
+            return r;
+        }
+        if ("google".equals(prov)) {
+            Result r = translateWith("google", text, tl, timeoutMs);
+            if (r == null) { LAST_ERROR = "google failed"; throw new Exception(LAST_ERROR); }
+            return r;
+        }
+        // auto: google -> mymemory -> openai (if configured)
+        StringBuilder errs = new StringBuilder();
+        try {
+            Result r = translateWith("google", text, tl, timeoutMs);
+            if (r != null) return r;
+            errs.append("google:null; ");
+        } catch (Throwable e) {
+            errs.append("google:").append(e.getMessage()).append("; ");
+        }
+        try {
+            Result r = translateWith("mymemory", text, tl, timeoutMs);
+            if (r != null) return r;
+            errs.append("mymemory:null; ");
+        } catch (Throwable e) {
+            errs.append("mymemory:").append(e.getMessage()).append("; ");
+        }
+        if (OPENAI_KEY != null && !OPENAI_KEY.isEmpty()) {
+            try {
+                Result r = translateWith("openai", text, tl, timeoutMs);
+                if (r != null) return r;
+                errs.append("openai:null(").append(LAST_ERROR).append("); ");
+            } catch (Throwable e) {
+                errs.append("openai:").append(e.getMessage()).append("; ");
+            }
+        }
+        LAST_ERROR = errs.toString();
+        return null;
     }
 
     // ---------- language heuristics ----------

@@ -115,6 +115,10 @@ public class MainHook implements IXposedHookLoadPackage {
         String myLang = "";
         String peerLang = "en";
         boolean bilingual = false;
+        String provider = "auto";
+        String openaiBase = "https://api.openai.com/v1";
+        String openaiKey = "";
+        String openaiModel = "gpt-4o-mini";
     }
 
     private static void log(String s) {
@@ -227,6 +231,16 @@ public class MainHook implements IXposedHookLoadPackage {
                             c.myLang = cur.getString(3) == null ? "" : cur.getString(3).trim();
                             c.peerLang = cur.getString(4) == null ? "en" : cur.getString(4).trim();
                             c.bilingual = cur.getInt(5) != 0;
+                            if (cur.getColumnCount() >= 10) {
+                                String pv = cur.getString(6);
+                                c.provider = (pv == null || pv.trim().isEmpty()) ? "auto" : pv.trim();
+                                String ob = cur.getString(7);
+                                if (ob != null && !ob.trim().isEmpty()) c.openaiBase = ob.trim();
+                                String ok = cur.getString(8);
+                                c.openaiKey = ok == null ? "" : ok.trim();
+                                String om = cur.getString(9);
+                                if (om != null && !om.trim().isEmpty()) c.openaiModel = om.trim();
+                            }
                         }
                     } finally {
                         cur.close();
@@ -237,6 +251,10 @@ public class MainHook implements IXposedHookLoadPackage {
         }
         CONFIG = c;
         CONFIG_AT = now;
+        try {
+            Translation.configure(c.provider, c.openaiBase, c.openaiKey, c.openaiModel);
+        } catch (Throwable ignored) {
+        }
         return c;
     }
 
@@ -1071,12 +1089,16 @@ public class MainHook implements IXposedHookLoadPackage {
         final boolean dmContext = LAST_B2 != null && LAST_C1 != null && (now - LAST_COMPOSER_AT < 120000L);
         final String draftNow = LAST_DRAFT == null ? "" : LAST_DRAFT;
         final String initialSrc = dmContext ? draftNow : "";
-        log("dialog open src='" + abbrev(initialSrc) + "' conv=" + convId + " target=" + effective + " dm=" + dmContext);
+        log("dialog open src='" + abbrev(initialSrc) + "' conv=" + convId + " target=" + effective + " dm=" + dmContext
+                + " provider=" + cfg.provider + (cfg.openaiKey != null && !cfg.openaiKey.isEmpty() ? "+openai" : ""));
 
         final String[] selectedLang = {effective};
         final String[] shownText = {null};
         final String[] sendText = {null};
-        final Runnable[] translateNow = new Runnable[1];
+        final String[] rawTrans = {null};
+        final String[] transSrc = {null};
+        final String[] transLang = {null};
+        final boolean[] translating = {false};
 
         LinearLayout root = new LinearLayout(act);
         root.setOrientation(LinearLayout.VERTICAL);
@@ -1089,7 +1111,7 @@ public class MainHook implements IXposedHookLoadPackage {
         root.addView(title);
 
         TextView l1 = new TextView(act);
-        l1.setText("原文（可编辑 / 粘贴）");
+        l1.setText("原文（可编辑 / 粘贴；输入时不会自动请求接口，点「翻译」才会）");
         l1.setTextSize(12f);
         l1.setPadding(0, dp(10), 0, dp(4));
         root.addView(l1);
@@ -1140,7 +1162,6 @@ public class MainHook implements IXposedHookLoadPackage {
         root.addView(l3);
 
         final TextView tvPreview = new TextView(act);
-        tvPreview.setText("在上方输入文字后自动翻译");
         tvPreview.setTextSize(15f);
         tvPreview.setTextIsSelectable(true);
         tvPreview.setPadding(dp(10), dp(10), dp(10), dp(10));
@@ -1150,15 +1171,17 @@ public class MainHook implements IXposedHookLoadPackage {
         box.setColor(0x22888888);
         tvPreview.setBackground(box);
         tvPreview.setMinHeight(dp(60));
+        tvPreview.setText(initialSrc.trim().isEmpty() ? "输入或粘贴文字后，点下方「翻译」" : "点下方「翻译」按钮开始翻译（输入时不会自动请求接口）");
         root.addView(tvPreview);
+
+        final Button btnGo = new Button(act);
+        btnGo.setText("翻译");
+        btnGo.setAllCaps(false);
+        btnGo.setTextSize(14f);
+        root.addView(btnGo);
 
         LinearLayout btns = new LinearLayout(act);
         btns.setOrientation(LinearLayout.HORIZONTAL);
-        btns.setPadding(0, dp(10), 0, 0);
-        final Button btnRetry = new Button(act);
-        btnRetry.setText("重新翻译");
-        btnRetry.setAllCaps(false);
-        btnRetry.setTextSize(13f);
         final Button btnCopy = new Button(act);
         btnCopy.setText("复制译文");
         btnCopy.setAllCaps(false);
@@ -1167,8 +1190,6 @@ public class MainHook implements IXposedHookLoadPackage {
         btnSend.setText(dmContext ? "发送到私信" : "发送到私信（不可用）");
         btnSend.setAllCaps(false);
         btnSend.setTextSize(13f);
-        LinearLayout.LayoutParams w0 = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
-        btns.addView(btnRetry, w0);
         btns.addView(btnCopy, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
         btns.addView(btnSend, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
         root.addView(btns);
@@ -1176,7 +1197,7 @@ public class MainHook implements IXposedHookLoadPackage {
         btnSend.setEnabled(false);
 
         TextView tip = new TextView(act);
-        tip.setText("提示：私信里直接改输入框后点悬浮按钮，翻译后点「发送到私信」只会发译文、输入框不变；在发帖/回复等其它地方，输入你的文字后点「复制译文」去粘贴即可。");
+        tip.setText("提示：私信里直接改输入框后点悬浮按钮，点「翻译」得到译文，再点「发送到私信」只会发译文、输入框不变；在发帖/回复等其它地方，输入你的文字后点「翻译」，再点「复制译文」去粘贴即可。");
         tip.setTextSize(11f);
         tip.setPadding(0, dp(6), 0, 0);
         root.addView(tip);
@@ -1189,41 +1210,106 @@ public class MainHook implements IXposedHookLoadPackage {
         b.setNegativeButton("关闭", null);
         final AlertDialog dlg = b.create();
 
-        final Runnable[] doTranslate = new Runnable[1];
-        doTranslate[0] = new Runnable() {
+        final Runnable[] applyPreview = new Runnable[1];
+        applyPreview[0] = new Runnable() {
             @Override
             public void run() {
-                final String src = etSrc.getText().toString().trim();
-                final boolean bilingual = cbBi.isChecked();
-                final String tl0 = selectedLang[0];
-                final String tl = (tl0 == null || tl0.trim().isEmpty()) ? "en" : tl0.trim();
-                if (src.isEmpty()) {
-                    tvPreview.setText("在上方输入文字后自动翻译");
+                String rt = rawTrans[0];
+                if (rt == null) {
                     shownText[0] = null;
                     sendText[0] = null;
                     btnCopy.setEnabled(false);
                     btnSend.setEnabled(false);
                     return;
                 }
+                String srcNow = etSrc.getText().toString().trim();
+                boolean bilingual = cbBi.isChecked();
+                String shown = bilingual ? (srcNow + "\n\n" + rt) : rt;
+                tvPreview.setText(shown);
+                shownText[0] = shown;
+                sendText[0] = shown + ZWSP;
+                btnCopy.setEnabled(true);
+                btnSend.setEnabled(dmContext);
+            }
+        };
+        final boolean[] valid = {false};
+        final Runnable[] syncState = new Runnable[1];
+        syncState[0] = new Runnable() {
+            @Override
+            public void run() {
+                try {
+                    String srcNow = etSrc.getText().toString().trim();
+                    boolean ok = rawTrans[0] != null
+                            && srcNow.equals(transSrc[0])
+                            && selectedLang[0].equals(transLang[0]);
+                    valid[0] = ok;
+                    if (ok) {
+                        applyPreview[0].run();
+                    } else {
+                        shownText[0] = null;
+                        sendText[0] = null;
+                        btnCopy.setEnabled(false);
+                        btnSend.setEnabled(false);
+                        if (srcNow.isEmpty()) {
+                            tvPreview.setText("输入或粘贴文字后，点下方「翻译」");
+                        } else if (rawTrans[0] != null) {
+                            tvPreview.setText("内容或语言已修改，点下方「翻译」重新翻译");
+                        } else {
+                            tvPreview.setText("点下方「翻译」按钮开始翻译（输入时不会自动请求接口）");
+                        }
+                    }
+                } catch (Throwable ignored) {
+                }
+            }
+        };
+
+        final Runnable[] doTranslate = new Runnable[1];
+        doTranslate[0] = new Runnable() {
+            @Override
+            public void run() {
+                if (translating[0]) return;
+                final String src = etSrc.getText().toString().trim();
+                if (src.isEmpty()) {
+                    tvPreview.setText("请先输入或粘贴要翻译的文字");
+                    return;
+                }
+                final boolean bilingual = cbBi.isChecked();
+                final String tl0 = selectedLang[0];
+                final String tl = (tl0 == null || tl0.trim().isEmpty()) ? "en" : tl0.trim();
                 final int gen = TRANS_GEN.incrementAndGet();
-                tvPreview.setText("翻译中…");
+                translating[0] = true;
+                btnGo.setEnabled(false);
+                btnGo.setText("翻译中…");
                 btnCopy.setEnabled(false);
                 btnSend.setEnabled(false);
+                tvPreview.setText("翻译中…");
                 Translation.POOL.execute(new Runnable() {
                     @Override
                     public void run() {
                         final Translation.Result r = Translation.translateCached(src, tl, 6000);
+                        final String err = Translation.LAST_ERROR;
                         mainHandler().post(new Runnable() {
                             @Override
                             public void run() {
                                 try {
+                                    translating[0] = false;
+                                    btnGo.setEnabled(true);
+                                    btnGo.setText("翻译");
                                     if (!dlg.isShowing() || gen != TRANS_GEN.get()) return;
                                     if (r == null) {
-                                        tvPreview.setText("翻译失败，请检查网络后点「重新翻译」重试");
-                                        shownText[0] = null;
-                                        sendText[0] = null;
+                                        log("translate fail tl=" + tl + " err=" + err);
+                                        rawTrans[0] = null;
+                                        transSrc[0] = null;
+                                        transLang[0] = null;
+                                        tvPreview.setText("翻译失败" + (err == null || err.isEmpty() ? "，请检查网络或「翻译源」设置后重试" : ("：" + err)));
+                                        btnCopy.setEnabled(false);
+                                        btnSend.setEnabled(false);
                                         return;
                                     }
+                                    rawTrans[0] = r.text;
+                                    transSrc[0] = src;
+                                    transLang[0] = tl;
+                                    valid[0] = true;
                                     String shown = bilingual ? (src + "\n\n" + r.text) : r.text;
                                     tvPreview.setText(shown);
                                     shownText[0] = shown;
@@ -1239,14 +1325,7 @@ public class MainHook implements IXposedHookLoadPackage {
                 });
             }
         };
-        translateNow[0] = doTranslate[0];
 
-        final Runnable debounce = new Runnable() {
-            @Override
-            public void run() {
-                translateNow[0].run();
-            }
-        };
         etSrc.addTextChangedListener(new android.text.TextWatcher() {
             @Override
             public void beforeTextChanged(CharSequence s, int start, int count, int after) {
@@ -1258,16 +1337,14 @@ public class MainHook implements IXposedHookLoadPackage {
 
             @Override
             public void afterTextChanged(android.text.Editable s) {
-                Handler h = mainHandler();
-                h.removeCallbacks(debounce);
-                h.postDelayed(debounce, 600L);
+                syncState[0].run();
             }
         });
 
-        btnRetry.setOnClickListener(new View.OnClickListener() {
+        btnGo.setOnClickListener(new View.OnClickListener() {
             @Override
             public void onClick(View v) {
-                translateNow[0].run();
+                doTranslate[0].run();
             }
         });
         btnCopy.setOnClickListener(new View.OnClickListener() {
@@ -1294,7 +1371,8 @@ public class MainHook implements IXposedHookLoadPackage {
         cbBi.setOnCheckedChangeListener(new android.widget.CompoundButton.OnCheckedChangeListener() {
             @Override
             public void onCheckedChanged(android.widget.CompoundButton buttonView, boolean isChecked) {
-                translateNow[0].run();
+                // only recompute preview locally from the existing translation; no API call
+                syncState[0].run();
             }
         });
         btnLang.setOnClickListener(new View.OnClickListener() {
@@ -1305,18 +1383,12 @@ public class MainHook implements IXposedHookLoadPackage {
                     public void onPicked(String code) {
                         selectedLang[0] = code;
                         btnLang.setText("目标语言：" + langDisplay(code));
-                        translateNow[0].run();
+                        syncState[0].run();
                     }
                 });
             }
         });
 
-        dlg.setOnShowListener(new DialogInterface.OnShowListener() {
-            @Override
-            public void onShow(DialogInterface di) {
-                translateNow[0].run();
-            }
-        });
         dlg.show();
     }
 
