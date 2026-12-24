@@ -14,7 +14,7 @@ An LSPosed module for the official **X (Twitter) Android app (com.twitter.androi
 
 - **Automatic translation of incoming DMs**: Korean, English, Japanese, Russian and any other language gets a translation appended under the original (`[译] …`), original preserved. Tapping X's "Show more" to expand a long message also shows the translation.
 - **Only "my language" needs to be configured**: no per-language settings; every foreign DM is translated into your language.
-- **Preview before sending**: after typing in the DM composer a floating "译" button appears on the right side (drag it anywhere; position is remembered). Tapping it opens a "Send translation" dialog with a **translation preview**, a target-language picker and a **bilingual (original + translation)** toggle. Tapping "Send" sends only the translation (or the bilingual text) through X's own DM sender; **the input box is not modified**.
+- **Floating "译" button, usable anywhere in X**: the button is always shown on X (drag it anywhere; the position is remembered). Tapping it opens a translation dialog where you can type or paste any text, pick a target language (133 languages, searchable), preview the translation and **copy it**. Inside a DM chat there is also a "Send to DM" button that sends the translation/bilingual text through X's own DM sender without modifying the input box.
 - **133 languages, searchable picker**: search by Chinese name, English name or language code (`ja`, `日语`, `Japanese` …); covers all Google Translate target languages.
 - **Peer language auto-detection**: infers the target language from the language of the other side's recent messages; falls back to the default language in settings; manual choices are remembered per conversation.
 - **Back-translation for your own view**: a pure-translation message you sent is shown with a Chinese back-translation in your own chat (for confirmation). The recipient only sees the translation (or the bilingual text) — never the `[译]` marker.
@@ -51,12 +51,19 @@ An LSPosed module for the official **X (Twitter) Android app (com.twitter.androi
 ### Sending DMs
 
 1. Type normally in the DM composer (don't tap X's own send button unless you want to send the original).
-2. Once there is text, a floating "译" button appears on the right; tap it to open the "Send translation" dialog.
+2. Drag the floating "译" button anywhere you like; tap it to open the translation dialog (it is prefilled with the composer draft).
 3. Tap "目标语言：英语 English (en)" to open the searchable list of 133 languages; choosing one re-translates and refreshes the preview automatically.
 4. "双语发送" sends "original + translation"; unchecked sends only the translation. "重新翻译" retries a failed request.
 5. Tap "发送": the module invokes X's own DM sender with the translated text; **the draft stays in the input box**.
 6. The sent message is shown with a back-translation in your own chat; the other side only sees the translation (or the bilingual text).
 7. Tapping X's own send button sends the original text unchanged.
+
+### Other places (posts, replies, quotes, anywhere)
+
+1. Tap the floating "译" button on any X screen.
+2. Type or paste your text (a "从剪贴板粘贴" / paste-from-clipboard button is provided).
+3. Pick the target language (or toggle bilingual), view the preview and tap "复制译文" (copy translation).
+4. Paste it into the composer and send. In this case "发送到私信" is disabled, which is expected.
 
 ## Settings
 
