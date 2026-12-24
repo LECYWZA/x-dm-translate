@@ -18,7 +18,8 @@ import android.widget.Toast;
 /** Minimal settings UI (programmatic, no XML resources). */
 public class SettingsActivity extends Activity {
     private CheckBox cbEnabled, cbIncoming, cbOutgoing, cbBilingual;
-    private EditText etMyLang, etPeerLang, etOpenaiBase, etOpenaiKey, etOpenaiModel;
+    private EditText etMyLang, etPeerLang, etOpenaiBase, etOpenaiKey, etOpenaiModel, etOpenaiTemp, etOpenaiExtra, etOpenaiPrompt;
+    private TextView tvTestResult;
     private RadioGroup rgProvider;
     private RadioButton rbAuto, rbGoogle, rbMyMemory, rbOpenai;
 
@@ -139,6 +140,55 @@ public class SettingsActivity extends Activity {
         etOpenaiModel.setText(sp.getString("openai_model", "gpt-4o-mini"));
         root.addView(etOpenaiModel);
 
+        TextView l5 = new TextView(this);
+        l5.setText("temperature（留空则不发送该参数；默认 0.1）");
+        l5.setPadding(0, dp(8), 0, 0);
+        l5.setTextSize(13);
+        root.addView(l5);
+        etOpenaiTemp = new EditText(this);
+        etOpenaiTemp.setSingleLine(true);
+        etOpenaiTemp.setHint("0.1（留空不发送）");
+        etOpenaiTemp.setText(sp.getString("openai_temp", "0.1"));
+        root.addView(etOpenaiTemp);
+
+        TextView l6 = new TextView(this);
+        l6.setText("额外请求参数 JSON（可选，合并进请求体；用于关闭思考等，例如 {\"enable_thinking\": false} 或 {\"reasoning_effort\": \"low\"}）");
+        l6.setPadding(0, dp(8), 0, 0);
+        l6.setTextSize(13);
+        root.addView(l6);
+        etOpenaiExtra = new EditText(this);
+        etOpenaiExtra.setSingleLine(true);
+        etOpenaiExtra.setHint("例如 {\"enable_thinking\": false}");
+        etOpenaiExtra.setText(sp.getString("openai_extra", ""));
+        root.addView(etOpenaiExtra);
+
+        TextView l7 = new TextView(this);
+        l7.setText("自定义系统提示词（可选；留空使用默认的「只输出 {source,translation} JSON」提示）");
+        l7.setPadding(0, dp(8), 0, 0);
+        l7.setTextSize(13);
+        root.addView(l7);
+        etOpenaiPrompt = new EditText(this);
+        etOpenaiPrompt.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE);
+        etOpenaiPrompt.setMinLines(2);
+        etOpenaiPrompt.setHint("留空用默认提示词");
+        etOpenaiPrompt.setText(sp.getString("openai_prompt", ""));
+        root.addView(etOpenaiPrompt);
+
+        Button btnTest = new Button(this);
+        btnTest.setText("测试翻译源 / API 是否可用");
+        btnTest.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                testCurrent();
+            }
+        });
+        root.addView(btnTest);
+        tvTestResult = new TextView(this);
+        tvTestResult.setText("点上方按钮测试：会用「Hello, how are you?」翻译成中文来验证当前配置。");
+        tvTestResult.setTextSize(13);
+        tvTestResult.setPadding(dp(8), dp(6), dp(8), dp(6));
+        root.addView(tvTestResult);
+
         Button save = new Button(this);
         save.setText("保存");
         save.setOnClickListener(new View.OnClickListener() {
@@ -180,7 +230,41 @@ public class SettingsActivity extends Activity {
                 .putString("openai_base", etOpenaiBase.getText().toString().trim().isEmpty() ? "https://api.openai.com/v1" : etOpenaiBase.getText().toString().trim())
                 .putString("openai_key", etOpenaiKey.getText().toString().trim())
                 .putString("openai_model", etOpenaiModel.getText().toString().trim().isEmpty() ? "gpt-4o-mini" : etOpenaiModel.getText().toString().trim())
+                .putString("openai_temp", etOpenaiTemp.getText().toString().trim())
+                .putString("openai_extra", etOpenaiExtra.getText().toString().trim())
+                .putString("openai_prompt", etOpenaiPrompt.getText().toString().trim())
                 .apply();
         Toast.makeText(this, "已保存。强制停止 X 再打开即可生效。", Toast.LENGTH_SHORT).show();
+    }
+
+    private String selectedProvider() {
+        if (rbGoogle.isChecked()) return "google";
+        if (rbMyMemory.isChecked()) return "mymemory";
+        if (rbOpenai.isChecked()) return "openai";
+        return "auto";
+    }
+
+    private void testCurrent() {
+        final String provider = selectedProvider();
+        final String base = etOpenaiBase.getText().toString().trim();
+        final String key = etOpenaiKey.getText().toString().trim();
+        final String model = etOpenaiModel.getText().toString().trim();
+        final String temp = etOpenaiTemp.getText().toString().trim();
+        final String extra = etOpenaiExtra.getText().toString().trim();
+        final String prompt = etOpenaiPrompt.getText().toString().trim();
+        tvTestResult.setText("测试中…");
+        new Thread(new Runnable() {
+            @Override
+            public void run() {
+                final String res = Translation.testProvider(provider, base, key, model, temp, extra, prompt);
+                runOnUiThread(new Runnable() {
+                    @Override
+                    public void run() {
+                        tvTestResult.setText("[" + provider + "] " + res);
+                        Toast.makeText(SettingsActivity.this, res, Toast.LENGTH_LONG).show();
+                    }
+                });
+            }
+        }).start();
     }
 }

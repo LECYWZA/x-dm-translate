@@ -30,13 +30,25 @@ final class Translation {
     static volatile String OPENAI_BASE = "https://api.openai.com/v1";
     static volatile String OPENAI_KEY = "";
     static volatile String OPENAI_MODEL = "gpt-4o-mini";
+    static volatile String OPENAI_TEMP = "0.1"; // empty = do not send temperature
+    static volatile String OPENAI_EXTRA = "";   // extra JSON merged into the request body (optional)
+    static volatile String OPENAI_PROMPT = "";  // custom system prompt (empty = default)
     static volatile String LAST_ERROR = "";
 
+    static final String DEFAULT_PROMPT = "You are a precise translation engine. Translate the user's text into the language with ISO code '%s'. Preserve line breaks, emoji, mentions, hashtags and URLs. Do not add any explanation. Return ONLY a JSON object with two string fields: {\"source\":\"<ISO 639-1 code of the input language>\",\"translation\":\"<translated text>\"}";
+
     static void configure(String provider, String base, String key, String model) {
+        configure(provider, base, key, model, null, null, null);
+    }
+
+    static void configure(String provider, String base, String key, String model, String temp, String extra, String prompt) {
         if (provider != null) PROVIDER = provider;
         if (base != null && !base.isEmpty()) OPENAI_BASE = base;
         if (key != null) OPENAI_KEY = key;
         if (model != null && !model.isEmpty()) OPENAI_MODEL = model;
+        if (temp != null) OPENAI_TEMP = temp;
+        if (extra != null) OPENAI_EXTRA = extra;
+        if (prompt != null) OPENAI_PROMPT = prompt;
     }
 
     /** Localized marker label for the target language of the translation shown to this user. */
@@ -323,31 +335,72 @@ final class Translation {
     }
 
     private static Result openAiTranslate(String text, String tl, int timeoutMs) throws Exception {
-        String key = OPENAI_KEY;
-        if (key == null || key.isEmpty()) return null;
-        String base = OPENAI_BASE == null ? "https://api.openai.com/v1" : OPENAI_BASE.trim();
+        return openAiTranslateExplicit(OPENAI_BASE, OPENAI_KEY, OPENAI_MODEL, OPENAI_TEMP, OPENAI_EXTRA, OPENAI_PROMPT, text, tl, timeoutMs);
+    }
+
+    private static Result openAiTranslateExplicit(String baseIn, String key, String model, String temp, String extraIn, String promptIn,
+                                                  String text, String tl, int timeoutMs) throws Exception {
+        if (key == null || key.isEmpty()) {
+            LAST_ERROR = "api key is empty";
+            return null;
+        }
+        String base = baseIn == null || baseIn.trim().isEmpty() ? "https://api.openai.com/v1" : baseIn.trim();
         while (base.endsWith("/")) base = base.substring(0, base.length() - 1);
         String url = base.endsWith("/chat/completions") ? base : base + "/chat/completions";
-        String sys = "You are a precise translation engine. Translate the user's text into the language with ISO code '" + tl
-                + "'. Preserve line breaks, emoji, mentions, hashtags and URLs. Do not add any explanation. "
-                + "Return ONLY a JSON object with two string fields: {\"source\":\"<ISO 639-1 code of the input language>\",\"translation\":\"<translated text>\"}";
+        String sys = (promptIn != null && !promptIn.trim().isEmpty()) ? promptIn.trim() : String.format(DEFAULT_PROMPT, tl);
         org.json.JSONObject req = new org.json.JSONObject();
-        req.put("model", OPENAI_MODEL == null || OPENAI_MODEL.isEmpty() ? "gpt-4o-mini" : OPENAI_MODEL);
+        req.put("model", model == null || model.isEmpty() ? "gpt-4o-mini" : model);
         org.json.JSONArray msgs = new org.json.JSONArray();
         msgs.put(new org.json.JSONObject().put("role", "system").put("content", sys));
         msgs.put(new org.json.JSONObject().put("role", "user").put("content", text));
         req.put("messages", msgs);
-        req.put("temperature", 0.1);
-        String body = httpPostJson(url, req.toString(), key, timeoutMs);
-        if (body == null) return null;
+        if (temp != null) {
+            String tt = temp.trim();
+            if (!tt.isEmpty()) {
+                try {
+                    req.put("temperature", Double.parseDouble(tt));
+                } catch (Throwable ignored) {
+                }
+            }
+        }
+        if (extraIn != null && !extraIn.trim().isEmpty()) {
+            try {
+                org.json.JSONObject ex = new org.json.JSONObject(extraIn.trim());
+                java.util.Iterator<String> it = ex.keys();
+                while (it.hasNext()) {
+                    String k = it.next();
+                    if ("model".equals(k) || "messages".equals(k)) continue;
+                    req.put(k, ex.get(k));
+                }
+            } catch (Throwable te) {
+                LAST_ERROR = "extra json invalid: " + te.getMessage();
+            }
+        }
+        String body = httpPostJson(url, req.toString(), key, Math.max(20000, timeoutMs));
+        if (body == null) {
+            if (LAST_ERROR == null || LAST_ERROR.isEmpty()) LAST_ERROR = "openai request failed";
+            return null;
+        }
         org.json.JSONObject resp = new org.json.JSONObject(body);
+        if (resp.has("error")) {
+            LAST_ERROR = "openai error: " + resp.opt("error");
+            return null;
+        }
         org.json.JSONArray choices = resp.optJSONArray("choices");
-        if (choices == null || choices.length() == 0) return null;
+        if (choices == null || choices.length() == 0) {
+            LAST_ERROR = "openai response has no choices";
+            return null;
+        }
         org.json.JSONObject msg = choices.getJSONObject(0).optJSONObject("message");
-        if (msg == null) return null;
+        if (msg == null) {
+            LAST_ERROR = "openai response has no message";
+            return null;
+        }
         String content = msg.optString("content", "").trim();
-        if (content.isEmpty()) return null;
-        // strip markdown fences and extract the JSON object
+        if (content.isEmpty()) {
+            LAST_ERROR = "openai returned empty content";
+            return null;
+        }
         String jsonPart = content;
         int a = content.indexOf('{');
         int b = content.lastIndexOf('}');
@@ -362,8 +415,30 @@ final class Translation {
             }
         } catch (Throwable ignored) {
         }
-        if (out.isEmpty()) return null;
+        if (out.isEmpty()) {
+            LAST_ERROR = "openai translation empty";
+            return null;
+        }
         return new Result(out, src);
+    }
+
+    /** Test the given provider config with a sample text. Returns a human-readable result string. */
+    static String testProvider(String provider, String base, String key, String model, String temp, String extra, String prompt) {
+        String oldP = PROVIDER, oldB = OPENAI_BASE, oldK = OPENAI_KEY, oldM = OPENAI_MODEL;
+        String oldT = OPENAI_TEMP, oldE = OPENAI_EXTRA, oldS = OPENAI_PROMPT;
+        try {
+            configure(provider, base, key, model, temp, extra, prompt);
+            LAST_ERROR = "";
+            Result r = translate("Hello, how are you?", "zh-CN", 30000);
+            if (r != null) return "成功：" + r.text + "（源语言 " + (r.src == null || r.src.isEmpty() ? "?" : r.src) + "）";
+            String e = LAST_ERROR;
+            return "失败：" + (e == null || e.isEmpty() ? "未知错误" : e);
+        } catch (Throwable t) {
+            return "失败：" + t.getClass().getSimpleName() + " " + t.getMessage();
+        } finally {
+            PROVIDER = oldP; OPENAI_BASE = oldB; OPENAI_KEY = oldK; OPENAI_MODEL = oldM;
+            OPENAI_TEMP = oldT; OPENAI_EXTRA = oldE; OPENAI_PROMPT = oldS;
+        }
     }
 
     private static String[] chunk(String text, int max) {

@@ -15,7 +15,7 @@ public class ConfigProvider extends ContentProvider {
     public static final Uri CONTENT_URI = Uri.parse("content://" + AUTHORITY + "/config");
 
     static final String[] COLS = {"enabled", "incoming", "outgoing", "my_lang", "peer_lang", "bilingual",
-            "provider", "openai_base", "openai_key", "openai_model"};
+            "provider", "openai_base", "openai_key", "openai_model", "openai_temp", "openai_extra", "openai_prompt"};
 
     @Override
     public boolean onCreate() {
@@ -38,7 +38,10 @@ public class ConfigProvider extends ContentProvider {
                 sp.getString("provider", "auto"),
                 sp.getString("openai_base", "https://api.openai.com/v1"),
                 sp.getString("openai_key", ""),
-                sp.getString("openai_model", "gpt-4o-mini")
+                sp.getString("openai_model", "gpt-4o-mini"),
+                sp.getString("openai_temp", "0.1"),
+                sp.getString("openai_extra", ""),
+                sp.getString("openai_prompt", "")
         });
         return c;
     }
@@ -60,6 +63,23 @@ public class ConfigProvider extends ContentProvider {
 
     @Override
     public int update(Uri uri, ContentValues values, String selection, String[] selectionArgs) {
+        try {
+            Context ctx = getContext();
+            if (ctx != null && values != null) {
+                SharedPreferences sp = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
+                SharedPreferences.Editor ed = sp.edit();
+                if (values.containsKey("provider") && values.getAsString("provider") != null) {
+                    ed.putString("provider", values.getAsString("provider"));
+                }
+                if (values.containsKey("bilingual")) {
+                    Boolean b = values.getAsBoolean("bilingual");
+                    if (b != null) ed.putBoolean("bilingual", b);
+                }
+                ed.apply();
+                return 1;
+            }
+        } catch (Throwable ignored) {
+        }
         return 0;
     }
 }

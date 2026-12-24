@@ -15,7 +15,9 @@
 - **收到私信自动翻译**：韩语、英语、日语、俄语等任何语言，都会在原文下方追加译文（`[译] …`），原文保留；点 X 的「显示更多」展开全文时也会带译文，长消息的译文展开后可见全。
 - **只设置「我的语言」**：不需要按语言逐个配置；收到的所有外语都会自动译成你的语言。
 - **悬浮「译」按钮，X 内到处可用**：按钮一直显示在 X 界面上（可按住拖动到任意位置并记住位置）。点开是翻译窗口：可输入或从剪贴板粘贴任意文字，选择目标语言（133 种，可搜索）；**点窗口里的「翻译」按钮才会请求翻译接口，输入/改字过程中不会自动发请求**。得到译文后可**复制译文**；在私信里还会多一个「发送到私信」按钮，可一键把译文/双语内容发给对方，**输入框里的文字不会改动**。
-- **多翻译源可选**：设置里可选 自动（Google 免费接口 → MyMemory 免费接口 → 已配置的 API 依次回退）/ Google 免费 Web 接口 / MyMemory 免费接口 / **OpenAI 兼容大模型 API**（填 Base URL、API Key、模型名即可，支持任意 OpenAI chat/completions 兼容服务）；不需要 API 也能用，配了大模型 API 可避免免费接口被限流（429）时不可用。
+- **多翻译源可选**：设置和翻译窗口里都能切换翻译源：自动（Google 免费接口 → MyMemory 免费接口 → 已配置的 API 依次回退）/ Google 免费 Web 接口 / MyMemory 免费接口 / **OpenAI 兼容大模型 API**（填 Base URL、API Key、模型名即可，支持任意 OpenAI chat/completions 兼容服务）；不需要 API 也能用，配了大模型 API 可避免免费接口被限流（429）时不可用。
+- **设置里可测试 API**：设置页有「测试翻译源 / API 是否可用」按钮，会用「Hello, how are you?」实际翻成中文并显示结果或具体错误（HTTP 状态/错误信息）。
+- **大模型参数可控**：默认系统提示词强制「只输出 {source, translation} JSON」，temperature 默认 0.1；可留空不发送 temperature、可填「额外请求参数 JSON」（如 `{"enable_thinking": false}` 或 `{"reasoning_effort": "low"}` 关闭/降低模型思考）、也可自定义系统提示词。
 - **133 种语言，可搜索选择**：语言下拉支持搜索（中文名 / English / 语言代码，如 `ja`、`日语`），覆盖 Google Translate 支持的全部目标语言。
 - **自动识别对方语言**：从对方发来的消息语言自动推断目标语言；识别不到时使用默认语言（可在设置中改），你手动选过的语言会按会话记住。
 - **发后回译**：你发出去的纯译文气泡，在你这边聊天里会自动显示中文回译，方便你确认自己发了什么；对方收到的只有译文（或你选的双语文本），看不到 `[译]` 之类的标记。
@@ -83,6 +85,9 @@
 | OpenAI Base URL | 例如 `https://api.openai.com/v1`、`https://api.deepseek.com/v1` 等 | `https://api.openai.com/v1` |
 | OpenAI API Key | 大模型 API 的密钥（只存本模块本地设置） | 空 |
 | OpenAI 模型 | 例如 `gpt-4o-mini`、`deepseek-chat` | `gpt-4o-mini` |
+| temperature | 发送给大模型 API 的 temperature；留空则不发送该参数 | `0.1` |
+| 额外请求参数 JSON | 可选，合并进 chat/completions 请求体（如 `{"enable_thinking": false}` 或 `{"reasoning_effort":"low"}` 关闭/降低思考） | 空 |
+| 自定义系统提示词 | 可选；留空用默认提示词（要求只输出 `{source,translation}` JSON） | 空 |
 
 修改设置后强制停止 X 再打开即可。
 
@@ -99,9 +104,10 @@ X 客户端是经过 R8 混淆的 Compose 应用，没有公开的插件接口�
    - 用 `Activity.addContentView` 在 X 主界面右侧加一个悬浮「译」按钮（无需悬浮窗权限）；点开是模块自绘的 AlertDialog。
    - 发送时直接调用 X 自身的发送方法 `f1.y(text, attachments, y5, c3, i8)`（与 X 发送按钮相同的入口），传入译文（或双语文本）；给文本末尾加一个不可见的零宽空格标记，让翻译 hook 不再二次处理。输入框草稿完全不受影响。
    - 发送后，纯译文消息在你本地展示时因为不含中文，会走「收消息翻译」同样的显示层 hook 追加中文回译。
-3. **翻译与缓存（多翻译源）**
+3. **翻译与缓存（多翻译源）**（翻译窗口和设置页都能切换翻译源；设置页可一键测试 API）
    - 默认「自动」按顺序尝试：Google 免费 Web 接口（`translate.googleapis.com/translate_a/single?client=gtx…`，失败回退 `clients5.google.com`；不需要 Key，但可能被限流返回 429）→ MyMemory 免费接口（`api.mymemory.translated.net/get?langpair=Autodetect|<目标>`，无需 Key）→ 已配置的 OpenAI 兼容大模型 API（`POST <Base URL>/chat/completions`，system prompt 要求返回 `{"source","translation"}` JSON，支持任意 OpenAI 兼容服务）。也可在设置里直接只选某一个翻译源。
    - 译文缓存在内存 LRU + X 应用私有 SharedPreferences（`xdm_xlat_cache`）中，重启后仍命中，避免重复请求；失败不缓存。对话框里只有点「翻译」才发请求（输入/切换语言不会自动触发）。
+   - 大模型请求细节：system prompt 默认要求「只输出 JSON：{"source":"...","translation":"..."}」，temperature 默认 0.1（留空不发送）；若解析不到 JSON 则退化为把返回文本当作译文；思考类模型即使返回 `reasoning_content` 也不影响，我们从 `content` 里取 JSON 解析。可用「额外请求参数 JSON」关闭思考（如 `{"enable_thinking": false}` / `{"reasoning_effort":"low"}`，取决于你的 API 服务商），或自定义系统提示词。
 4. **配置**
    - 模块 App（`io.dsh.xdm`）提供 `ConfigProvider`（`content://io.dsh.xdm.config/config`），X 进程内读取配置；设置页只写本模块自己的 SharedPreferences。
 5. **版本适配（多版本通用）**

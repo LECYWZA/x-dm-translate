@@ -15,7 +15,9 @@ An LSPosed module for the official **X (Twitter) Android app (com.twitter.androi
 - **Automatic translation of incoming DMs**: Korean, English, Japanese, Russian and any other language gets a translation appended under the original (`[译] …`), original preserved. Tapping X's "Show more" to expand a long message also shows the translation.
 - **Only "my language" needs to be configured**: no per-language settings; every foreign DM is translated into your language.
 - **Floating "译" button, usable anywhere in X**: the button is always shown on X (drag it anywhere; the position is remembered). Tapping it opens a translation dialog where you can type or paste any text and pick a target language (133 languages, searchable). **The translation API is only called when you tap the "翻译" (Translate) button — typing or changing the text never triggers a request.** You can then copy the translation; inside a DM chat there is also a "Send to DM" button that sends the translation/bilingual text through X's own DM sender without modifying the input box.
-- **Multiple translation providers**: settings let you choose Auto (Google free endpoint → MyMemory free endpoint → configured API, tried in order), Google free web endpoint, MyMemory free endpoint, or an **OpenAI-compatible LLM API** (Base URL, API Key, model — any OpenAI chat/completions-compatible service). Works without an API key; configuring an LLM API avoids free-endpoint rate limits (429).
+- **Multiple translation providers**: the provider can be switched both in Settings and in the translation dialog: Auto (Google free endpoint → MyMemory free endpoint → configured API, tried in order), Google free web endpoint, MyMemory free endpoint, or an **OpenAI-compatible LLM API** (Base URL, API Key, model — any OpenAI chat/completions-compatible service). Works without an API key; configuring an LLM API avoids free-endpoint rate limits (429).
+- **Test button in Settings**: "Test translation provider / API" sends a real sample ("Hello, how are you?" → zh-CN) and shows the result or the exact error.
+- **LLM parameters under your control**: the default system prompt forces a `{source, translation}` JSON reply, temperature defaults to 0.1; you can leave temperature empty to omit it, add extra request JSON (e.g. `{"enable_thinking": false}` or `{"reasoning_effort": "low"}` to disable/lower thinking), or override the system prompt.
 - **133 languages, searchable picker**: search by Chinese name, English name or language code (`ja`, `日语`, `Japanese` …); covers all Google Translate target languages.
 - **Peer language auto-detection**: infers the target language from the language of the other side's recent messages; falls back to the default language in settings; manual choices are remembered per conversation.
 - **Back-translation for your own view**: a pure-translation message you sent is shown with a Chinese back-translation in your own chat (for confirmation). The recipient only sees the translation (or the bilingual text) — never the `[译]` marker.
@@ -83,6 +85,9 @@ Open "X DM 翻译" from the launcher:
 | OpenAI Base URL | e.g. `https://api.openai.com/v1`, `https://api.deepseek.com/v1` | `https://api.openai.com/v1` |
 | OpenAI API Key | key for the LLM API (stored only in this module's local settings) | empty |
 | OpenAI model | e.g. `gpt-4o-mini`, `deepseek-chat` | `gpt-4o-mini` |
+| temperature | temperature sent to the LLM API; empty = omit | `0.1` |
+| Extra request JSON | optional, merged into the chat/completions request body (e.g. `{"enable_thinking": false}` or `{"reasoning_effort":"low"}`) | empty |
+| Custom system prompt | optional; empty uses the default `{source,translation}` JSON prompt | empty |
 
 Changes take effect after force-stopping and reopening X.
 
@@ -102,6 +107,7 @@ X is an R8-obfuscated Compose app with no public plugin API, so the module works
 3. **Translation & cache (multiple providers)**
    - In Auto mode the module tries in order: Google free web endpoint (`translate.googleapis.com/translate_a/single?client=gtx…`, fallback `clients5.google.com`; no key, may return HTTP 429 when rate-limited) → MyMemory free endpoint (`api.mymemory.translated.net/get?langpair=Autodetect|<target>`, no key) → the configured OpenAI-compatible LLM API (`POST <Base URL>/chat/completions`; the system prompt asks for a `{"source","translation"}` JSON and supports any OpenAI-compatible service). You can also restrict settings to a single provider.
    - Translations are cached in an in-memory LRU and X's private SharedPreferences (`xdm_xlat_cache`), surviving restarts to avoid duplicate requests; failures are not cached. The dialog only calls the API when you tap "翻译" (typing/language changes do not auto-trigger).
+   - LLM request details: the default system prompt demands a JSON-only reply `{"source":"...","translation":"..."}`, temperature defaults to 0.1 (empty = not sent); if the reply has no JSON we fall back to treating the text as the translation; reasoning content in a separate field does not matter (we parse JSON from `content`). Use the extra-request-JSON field to disable/lower thinking (e.g. `{"enable_thinking": false}` / `{"reasoning_effort":"low"}`, depending on your provider) or override the system prompt.
 4. **Configuration**
    - The module app (`io.dsh.xdm`) exposes `ConfigProvider` (`content://io.dsh.xdm.config/config`), read from the X process; the settings UI only writes the module's own SharedPreferences.
 5. **Version adaptation (multi-version)**

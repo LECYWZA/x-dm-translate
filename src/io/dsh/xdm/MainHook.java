@@ -119,6 +119,9 @@ public class MainHook implements IXposedHookLoadPackage {
         String openaiBase = "https://api.openai.com/v1";
         String openaiKey = "";
         String openaiModel = "gpt-4o-mini";
+        String openaiTemp = "0.1";
+        String openaiExtra = "";
+        String openaiPrompt = "";
     }
 
     private static void log(String s) {
@@ -241,6 +244,14 @@ public class MainHook implements IXposedHookLoadPackage {
                                 String om = cur.getString(9);
                                 if (om != null && !om.trim().isEmpty()) c.openaiModel = om.trim();
                             }
+                            if (cur.getColumnCount() >= 13) {
+                                String ot = cur.getString(10);
+                                c.openaiTemp = ot == null ? "" : ot.trim();
+                                String oe = cur.getString(11);
+                                c.openaiExtra = oe == null ? "" : oe.trim();
+                                String op = cur.getString(12);
+                                c.openaiPrompt = op == null ? "" : op.trim();
+                            }
                         }
                     } finally {
                         cur.close();
@@ -252,7 +263,7 @@ public class MainHook implements IXposedHookLoadPackage {
         CONFIG = c;
         CONFIG_AT = now;
         try {
-            Translation.configure(c.provider, c.openaiBase, c.openaiKey, c.openaiModel);
+            Translation.configure(c.provider, c.openaiBase, c.openaiKey, c.openaiModel, c.openaiTemp, c.openaiExtra, c.openaiPrompt);
         } catch (Throwable ignored) {
         }
         return c;
@@ -1081,6 +1092,26 @@ public class MainHook implements IXposedHookLoadPackage {
         }
     }
 
+    private static String providerLabel(String p) {
+        if ("google".equals(p)) return "Google 免费 Web 接口";
+        if ("mymemory".equals(p)) return "MyMemory 免费接口";
+        if ("openai".equals(p)) return "OpenAI 兼容大模型 API";
+        return "自动（Google→MyMemory→已配置的 API）";
+    }
+
+    private static String[] PROVIDER_CODES = {"auto", "google", "mymemory", "openai"};
+
+    private static void saveProvider(Activity act, String code) {
+        try {
+            android.content.ContentValues cv = new android.content.ContentValues();
+            cv.put("provider", code);
+            act.getContentResolver().update(Uri.parse(CONFIG_URI), cv, null, null);
+        } catch (Throwable ignored) {
+        }
+        CONFIG_AT = 0;
+        config();
+    }
+
     private static void openTranslateDialog(final Activity act) {
         final Cfg cfg = config();
         final String convId = LAST_CONV_ID;
@@ -1093,6 +1124,7 @@ public class MainHook implements IXposedHookLoadPackage {
                 + " provider=" + cfg.provider + (cfg.openaiKey != null && !cfg.openaiKey.isEmpty() ? "+openai" : ""));
 
         final String[] selectedLang = {effective};
+        final String[] selectedProvider = {cfg.provider == null || cfg.provider.isEmpty() ? "auto" : cfg.provider};
         final String[] shownText = {null};
         final String[] sendText = {null};
         final String[] rawTrans = {null};
@@ -1109,6 +1141,18 @@ public class MainHook implements IXposedHookLoadPackage {
         title.setText("翻译（私信里可直接发送，其它地方可复制译文）");
         title.setTextSize(16f);
         root.addView(title);
+
+        TextView lp = new TextView(act);
+        lp.setText("翻译源（点下方按钮切换，只影响翻译）");
+        lp.setTextSize(12f);
+        lp.setPadding(0, dp(8), 0, dp(2));
+        root.addView(lp);
+
+        final Button btnProvider = new Button(act);
+        btnProvider.setText("翻译源：" + providerLabel(selectedProvider[0]));
+        btnProvider.setAllCaps(false);
+        btnProvider.setTextSize(13f);
+        root.addView(btnProvider);
 
         TextView l1 = new TextView(act);
         l1.setText("原文（可编辑 / 粘贴；输入时不会自动请求接口，点「翻译」才会）");
@@ -1389,6 +1433,26 @@ public class MainHook implements IXposedHookLoadPackage {
             }
         });
 
+        btnProvider.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                final String[] labels = new String[PROVIDER_CODES.length];
+                for (int i = 0; i < PROVIDER_CODES.length; i++) labels[i] = providerLabel(PROVIDER_CODES[i]);
+                new AlertDialog.Builder(act)
+                        .setTitle("选择翻译源")
+                        .setItems(labels, new DialogInterface.OnClickListener() {
+                            @Override
+                            public void onClick(DialogInterface dialog, int which) {
+                                String code = PROVIDER_CODES[which];
+                                selectedProvider[0] = code;
+                                btnProvider.setText("翻译源：" + providerLabel(code));
+                                saveProvider(act, code);
+                                syncState[0].run();
+                            }
+                        })
+                        .show();
+            }
+        });
         dlg.show();
     }
 
