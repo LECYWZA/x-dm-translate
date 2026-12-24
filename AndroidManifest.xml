@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    package="io.dsh.xdm"
+    android:versionCode="1"
+    android:versionName="1.0.0">
+    <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="28" />
+    <application android:label="X DM 翻译" android:hasCode="true">
+        <meta-data android:name="xposedmodule" android:value="true" />
+        <meta-data android:name="xposeddescription" android:value="X 私信自动翻译：收到的外文私信附中文译文；发出的中文私信附译文再加密发送" />
+        <meta-data android:name="xposedminversion" android:value="93" />
+        <activity android:name=".SettingsActivity" android:label="X DM 翻译设置" android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+        <provider android:name=".ConfigProvider" android:authorities="io.dsh.xdm.config" android:exported="true" />
+    </application>
+</manifest>
