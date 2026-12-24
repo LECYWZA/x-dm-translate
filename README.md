@@ -82,7 +82,7 @@
 | 默认双语发送 | 发送翻译弹窗默认勾选「中文原文 + 译文」 | 关 |
 | 对方语言默认值 | 自动识别不到对方语言时使用的目标语言（如 `en`、`ja`） | `en` |
 | 翻译源 | 自动（Google→MyMemory→已配置 API）/ Google 免费接口 / MyMemory 免费接口 / OpenAI 兼容 API | 自动 |
-| OpenAI Base URL | 例如 `https://api.openai.com/v1`、`https://api.deepseek.com/v1` 等 | `https://api.openai.com/v1` |
+| OpenAI Base URL | 例如 `https://api.openai.com/v1`、`https://api.deepseek.com/v1`，也支持局域网明文服务如 `http://192.168.1.100:8000/v1`（模块已允许明文 HTTP） | `https://api.openai.com/v1` |
 | OpenAI API Key | 大模型 API 的密钥（只存本模块本地设置） | 空 |
 | OpenAI 模型 | 例如 `gpt-4o-mini`、`deepseek-chat` | `gpt-4o-mini` |
 | temperature | 发送给大模型 API 的 temperature；留空则不发送该参数 | `0.1` |

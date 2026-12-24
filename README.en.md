@@ -82,7 +82,7 @@ Open "X DM 翻译" from the launcher:
 | Bilingual by default | Default-checked in the send dialog | off |
 | Default peer language | Fallback target when peer language can't be detected (`en`, `ja`, …) | `en` |
 | Translation provider | Auto (Google→MyMemory→configured API) / Google free / MyMemory free / OpenAI-compatible API | Auto |
-| OpenAI Base URL | e.g. `https://api.openai.com/v1`, `https://api.deepseek.com/v1` | `https://api.openai.com/v1` |
+| OpenAI Base URL | e.g. `https://api.openai.com/v1`, `https://api.deepseek.com/v1`; LAN cleartext HTTP services like `http://192.168.1.100:8000/v1` are also supported (cleartext HTTP is allowed for the module) | `https://api.openai.com/v1` |
 | OpenAI API Key | key for the LLM API (stored only in this module's local settings) | empty |
 | OpenAI model | e.g. `gpt-4o-mini`, `deepseek-chat` | `gpt-4o-mini` |
 | temperature | temperature sent to the LLM API; empty = omit | `0.1` |
